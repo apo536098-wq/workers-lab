@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basics, createBot, handleMessage, type BotContext } from '@workers-lab/engine';
-import { loadCatalog, TASKS } from '../catalog';
+import { fetchPrCiStatus, loadCatalog, TASKS } from '../catalog';
 import { hubModule, runHubCron } from '../module';
 import { hubRceWatch, pollForHub } from '../rce';
 import { fakeCore, fakeMessage } from '../../../../workers-engine/tests/fixtures/telegram';
+import { cacheDb } from './fake-d1';
 
 function fakeKv() {
   const m = new Map<string, string>();
@@ -30,7 +31,7 @@ const github = (url: string) => {
 };
 
 test('hub catalog lists every task and applies reservations from master', async () => {
-  const { live, items } = await withFetch(github, () => loadCatalog({ CACHE: fakeKv() }));
+  const { live, items } = await withFetch(github, () => loadCatalog({ DB: cacheDb() }));
   assert.equal(live, true);
   assert.equal(items.length, TASKS.length);
   assert.ok(items.length >= 20);
@@ -39,22 +40,29 @@ test('hub catalog lists every task and applies reservations from master', async 
 });
 
 test('hub catalog never shows a task as free when GitHub cannot be read', async () => {
-  const { live, items } = await withFetch(() => new Response('limited', { status: 403 }), () => loadCatalog({ CACHE: fakeKv() }));
+  const { live, items } = await withFetch(() => new Response('limited', { status: 403 }), () => loadCatalog({ DB: cacheDb() }));
   assert.equal(live, false);
   assert.equal(items.some((i) => i.status === 'available'), false);
 });
 
-test('hub catalog still answers when the KV write quota is used up', async () => {
-  const kv = fakeKv();
-  kv.put = async () => { throw new Error('KV put() limit exceeded for the day.'); };
-  const { live, items } = await withFetch(github, () => loadCatalog({ CACHE: kv }));
+test('hub catalog keeps the snapshot in D1 and does not read GitHub again while it is fresh', async () => {
+  const DB = cacheDb();
+  await withFetch(github, () => loadCatalog({ DB }));
+  const { live, items } = await withFetch(() => new Response('down', { status: 500 }), () => loadCatalog({ DB }));
+  assert.equal(live, true);
+  assert.equal(items.find((i) => i.id === 'WRK-01')?.status, 'reserved');
+});
+
+test('hub catalog still answers when the cache database fails', async () => {
+  const DB = { prepare() { throw new Error('D1 down'); } } as unknown as D1Database;
+  const { live, items } = await withFetch(github, () => loadCatalog({ DB }));
   assert.equal(live, true);
   assert.equal(items.find((i) => i.id === 'WRK-01')?.status, 'reserved');
 });
 
 test('/tasks sends all ids and /status finds the reservation', async () => {
   const bot = createBot([basics, hubModule, hubRceWatch]);
-  const { core, api } = fakeCore({ CACHE: fakeKv() });
+  const { core, api } = fakeCore({ CACHE: fakeKv(), DB: cacheDb() });
   await withFetch(github, async () => {
     await handleMessage(bot.registry, fakeMessage('/tasks'), { ...core, bot });
     await handleMessage(bot.registry, fakeMessage('/status octocat'), { ...core, bot });
@@ -62,6 +70,27 @@ test('/tasks sends all ids and /status finds the reservation', async () => {
   const all = api.sent().map((p) => String(p.text)).join('\n');
   for (const t of TASKS) assert.match(all, new RegExp(t.id));
   assert.match(all, /Status for @octocat[\s\S]*WRK-01/);
+});
+
+test('fetchPrCiStatus returns passing, failing, pending, or null', async () => {
+  await withFetch(
+    (url) => {
+      if (url.endsWith('/pulls/42')) return Response.json({ head: { sha: 'abc123' } });
+      if (url.endsWith('/commits/abc123/check-runs')) {
+        return Response.json({ check_runs: [{ status: 'completed', conclusion: 'success' }] });
+      }
+      return new Response('nope', { status: 404 });
+    },
+    async () => {
+      assert.equal(await fetchPrCiStatus('keyvanarasteh/workers-lab', 'https://github.com/keyvanarasteh/workers-lab/pull/42'), 'passing');
+    },
+  );
+  await withFetch(
+    () => new Response('down', { status: 500 }),
+    async () => {
+      assert.equal(await fetchPrCiStatus('keyvanarasteh/workers-lab', 'https://github.com/keyvanarasteh/workers-lab/pull/42'), null);
+    },
+  );
 });
 
 test('rce-watch: the first poll records silently, a new advisory is queued', async () => {

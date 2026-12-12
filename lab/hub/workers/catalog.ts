@@ -1,6 +1,6 @@
 /**
  * The hub's task catalog: every task in tasks/tasks.json (bundled at deploy time), with its live status from the
- * reservations/ files on master. Reservations are read from GitHub and cached in KV; a push webhook expires
+ * reservations/ files on master. Reservations are read from GitHub and cached in D1; a push webhook expires
  * the cache. Files are pinned to one commit, so a cached entry can never hold another commit's content.
  */
 import { errorText, log } from '@workers-lab/engine';
@@ -39,7 +39,7 @@ export interface CatalogItem {
 }
 
 export interface CatalogEnv {
-  CACHE: KVNamespace;
+  DB: D1Database;
   GITHUB_REPO?: string;
   /** optional read-only token: raises GitHub's rate limit */
   GITHUB_TOKEN?: string;
@@ -120,10 +120,23 @@ async function refresh(env: CatalogEnv, old: Snapshot | null): Promise<Snapshot>
   return { at: complete ? Date.now() : 0, commit, complete, files };
 }
 
-/** A failed write (the free plan stops at 1,000 KV writes a day) must not fail the command. */
+/** Not KV: the free plan stops at 1,000 KV writes a day, and this is rewritten on every refresh. */
+async function read(env: CatalogEnv): Promise<Snapshot | null> {
+  try {
+    const row = await env.DB.prepare('SELECT value FROM hub_cache WHERE key = ?').bind(KEY).first<{ value: string }>();
+    return row ? (JSON.parse(row.value) as Snapshot) : null;
+  } catch (e) {
+    log('warn', 'reservations cache read failed', { error: errorText(e) });
+    return null;
+  }
+}
+
+/** A failed write must not fail the command. */
 async function store(env: CatalogEnv, snap: Snapshot): Promise<void> {
   try {
-    await env.CACHE.put(KEY, JSON.stringify(snap));
+    await env.DB.prepare('INSERT INTO hub_cache (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .bind(KEY, JSON.stringify(snap))
+      .run();
   } catch (e) {
     log('warn', 'reservations cache write failed', { error: errorText(e) });
   }
@@ -131,7 +144,7 @@ async function store(env: CatalogEnv, snap: Snapshot): Promise<void> {
 
 /** `live: false` means the reservations are not (fully) known: do not present a task as free. */
 export async function loadReservations(env: CatalogEnv): Promise<{ live: boolean; list: Reservation[] }> {
-  let snap = (await env.CACHE.get(KEY, 'json')) as Snapshot | null;
+  let snap = await read(env);
   if (!snap || Date.now() - snap.at >= TTL_MS) {
     try {
       snap = await refresh(env, snap);
@@ -147,7 +160,7 @@ export async function loadReservations(env: CatalogEnv): Promise<{ live: boolean
 }
 
 export async function expireReservations(env: CatalogEnv): Promise<void> {
-  const snap = (await env.CACHE.get(KEY, 'json')) as Snapshot | null;
+  const snap = await read(env);
   if (snap) await store(env, { ...snap, at: 0 });
 }
 
@@ -162,4 +175,36 @@ export async function loadCatalog(env: CatalogEnv): Promise<{ live: boolean; ite
     return { ...base, status: r.status, github: r.github, slug: r.slug, pr: r.pr };
   });
   return { live, items };
+}
+
+export type PrCiState = 'passing' | 'failing' | 'pending';
+
+/** Fetches combined GitHub check-run status for a PR URL (`.../pull/123`); returns null if unavailable. */
+export async function fetchPrCiStatus(repo: string, prUrl: string, token?: string): Promise<PrCiState | null> {
+  const m = prUrl.match(/\/pull\/(\d+)/);
+  if (!m || !repo) return null;
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'workers-lab-hub',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  try {
+    const prRes = await fetch(`https://api.github.com/repos/${repo}/pulls/${m[1]}`, { headers });
+    if (!prRes.ok) return null;
+    const prData = (await prRes.json()) as { head?: { sha?: string } };
+    const sha = prData.head?.sha;
+    if (!sha) return null;
+    const runsRes = await fetch(`https://api.github.com/repos/${repo}/commits/${sha}/check-runs`, { headers });
+    if (!runsRes.ok) return null;
+    const runsData = (await runsRes.json()) as {
+      check_runs?: Array<{ status?: string; conclusion?: string | null }>;
+    };
+    const runs = runsData.check_runs ?? [];
+    if (runs.length === 0) return 'pending';
+    if (runs.some((r) => r.status !== 'completed')) return 'pending';
+    const okConclusions = new Set(['success', 'neutral', 'skipped']);
+    return runs.every((r) => r.conclusion != null && okConclusions.has(r.conclusion)) ? 'passing' : 'failing';
+  } catch {
+    return null;
+  }
 }
