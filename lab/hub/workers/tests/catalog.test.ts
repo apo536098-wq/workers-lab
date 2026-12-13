@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basics, createBot, handleMessage, type BotContext } from '@workers-lab/engine';
-import { loadCatalog, TASKS } from '../catalog';
+import { fetchPrCiStatus, itemsOf, loadCatalog, loadContributors, loadTask, TASKS } from '../catalog';
 import { hubModule, runHubCron } from '../module';
 import { hubRceWatch, pollForHub } from '../rce';
 import { fakeCore, fakeMessage } from '../../../../workers-engine/tests/fixtures/telegram';
+import { cacheDb } from './fake-d1';
 
 function fakeKv() {
   const m = new Map<string, string>();
@@ -30,7 +31,7 @@ const github = (url: string) => {
 };
 
 test('hub catalog lists every task and applies reservations from master', async () => {
-  const { live, items } = await withFetch(github, () => loadCatalog({ CACHE: fakeKv() }));
+  const { live, items } = await withFetch(github, () => loadCatalog({ DB: cacheDb() }));
   assert.equal(live, true);
   assert.equal(items.length, TASKS.length);
   assert.ok(items.length >= 20);
@@ -38,23 +39,73 @@ test('hub catalog lists every task and applies reservations from master', async 
   assert.equal(items.find((i) => i.id === 'WRK-02')?.status, 'available');
 });
 
+test('an own-idea track stays open and lists everyone who joined', async () => {
+  const names = ['WRK-30.json', 'WRK-30-hubot.json', 'WRK-30-imposter.json'];
+  const { items } = await withFetch((url) => {
+    if (url.endsWith('/commits/master')) return new Response('abc123');
+    if (url.includes('/contents/reservations')) return Response.json(names.map((name, i) => ({ name, sha: String(i), type: 'file' })));
+    const user = url.includes('hubot') ? 'hubot' : 'octocat';
+    return Response.json({ id: 'WRK-30', github: user, status: 'reserved', date: '2026-12-18' });
+  }, () => loadCatalog({ DB: cacheDb() }));
+  const track = items.find((i) => i.id === 'WRK-30')!;
+  assert.equal(track.status, 'available');
+  // a file named after somebody else is not accepted
+  assert.deepEqual(track.takers?.map((t) => t.github).sort(), ['hubot', 'octocat']);
+  assert.deepEqual(itemsOf(items, 'OctoCat').map((i) => [i.id, i.status]), [['WRK-30', 'reserved']]);
+});
+
+const everything = (url: string) => {
+  if (url.includes('/contributors')) {
+    return Response.json([{ login: 'keyvanarasteh', type: 'User', contributions: 9 }, { login: 'dependabot[bot]', type: 'Bot', contributions: 3 }]);
+  }
+  if (url.endsWith('/catalog/catalog.json')) {
+    return Response.json({ bots: [{ id: 'WRK-00', slug: 'rce-watch', name: 'RCE Watch', author: { github: 'keyvanarasteh' }, videoUrl: 'javascript:alert(1)' }] });
+  }
+  return github(url);
+};
+
+test('a task page carries the brief, its holders and what was built', async () => {
+  const env = { DB: cacheDb() };
+  await withFetch(everything, async () => {
+    const held = await loadTask(env, 'WRK-01');
+    assert.deepEqual([held?.reservations[0]?.github, held?.reservations[0]?.date, held?.bots.length], ['octocat', '2026-12-18', 0]);
+    const built = await loadTask(env, 'WRK-00');
+    assert.equal(built?.bots[0]?.slug, 'rce-watch');
+    assert.equal(built?.bots[0]?.videoUrl, undefined);
+    assert.equal(await loadTask(env, 'WRK-99'), null);
+  });
+});
+
+test('contributors are people with commits or a reservation, the maintainer first', async () => {
+  const { live, people } = await withFetch(everything, () => loadContributors({ DB: cacheDb() }));
+  assert.equal(live, true);
+  assert.deepEqual(people.map((p) => [p.github, p.maintainer, p.commits, p.tasks.length]), [['keyvanarasteh', true, 9, 0], ['octocat', false, 0, 1]]);
+});
+
 test('hub catalog never shows a task as free when GitHub cannot be read', async () => {
-  const { live, items } = await withFetch(() => new Response('limited', { status: 403 }), () => loadCatalog({ CACHE: fakeKv() }));
+  const { live, items } = await withFetch(() => new Response('limited', { status: 403 }), () => loadCatalog({ DB: cacheDb() }));
   assert.equal(live, false);
   assert.equal(items.some((i) => i.status === 'available'), false);
 });
 
-test('hub catalog still answers when the KV write quota is used up', async () => {
-  const kv = fakeKv();
-  kv.put = async () => { throw new Error('KV put() limit exceeded for the day.'); };
-  const { live, items } = await withFetch(github, () => loadCatalog({ CACHE: kv }));
+test('hub catalog keeps the snapshot in D1 and does not read GitHub again while it is fresh', async () => {
+  const DB = cacheDb();
+  await withFetch(github, () => loadCatalog({ DB }));
+  const { live, items } = await withFetch(() => new Response('down', { status: 500 }), () => loadCatalog({ DB }));
+  assert.equal(live, true);
+  assert.equal(items.find((i) => i.id === 'WRK-01')?.status, 'reserved');
+});
+
+test('hub catalog still answers when the cache database fails', async () => {
+  const DB = { prepare() { throw new Error('D1 down'); } } as unknown as D1Database;
+  const { live, items } = await withFetch(github, () => loadCatalog({ DB }));
   assert.equal(live, true);
   assert.equal(items.find((i) => i.id === 'WRK-01')?.status, 'reserved');
 });
 
 test('/tasks sends all ids and /status finds the reservation', async () => {
   const bot = createBot([basics, hubModule, hubRceWatch]);
-  const { core, api } = fakeCore({ CACHE: fakeKv() });
+  const { core, api } = fakeCore({ CACHE: fakeKv(), DB: cacheDb() });
   await withFetch(github, async () => {
     await handleMessage(bot.registry, fakeMessage('/tasks'), { ...core, bot });
     await handleMessage(bot.registry, fakeMessage('/status octocat'), { ...core, bot });
@@ -62,6 +113,27 @@ test('/tasks sends all ids and /status finds the reservation', async () => {
   const all = api.sent().map((p) => String(p.text)).join('\n');
   for (const t of TASKS) assert.match(all, new RegExp(t.id));
   assert.match(all, /Status for @octocat[\s\S]*WRK-01/);
+});
+
+test('fetchPrCiStatus returns passing, failing, pending, or null', async () => {
+  await withFetch(
+    (url) => {
+      if (url.endsWith('/pulls/42')) return Response.json({ head: { sha: 'abc123' } });
+      if (url.endsWith('/commits/abc123/check-runs')) {
+        return Response.json({ check_runs: [{ status: 'completed', conclusion: 'success' }] });
+      }
+      return new Response('nope', { status: 404 });
+    },
+    async () => {
+      assert.equal(await fetchPrCiStatus('keyvanarasteh/workers-lab', 'https://github.com/keyvanarasteh/workers-lab/pull/42'), 'passing');
+    },
+  );
+  await withFetch(
+    () => new Response('down', { status: 500 }),
+    async () => {
+      assert.equal(await fetchPrCiStatus('keyvanarasteh/workers-lab', 'https://github.com/keyvanarasteh/workers-lab/pull/42'), null);
+    },
+  );
 });
 
 test('rce-watch: the first poll records silently, a new advisory is queued', async () => {

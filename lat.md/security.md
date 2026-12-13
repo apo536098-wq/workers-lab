@@ -16,6 +16,7 @@ Every inbound request is verified cryptographically; unconfigured secrets fail c
 - **Browser identity:** [[workers-engine/src/web/access.ts#accessEmail]] verifies
   Cloudflare Access JWTs (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`); unconfigured
   instances return 404 rather than trusting spoofable headers.
+- **Owner-only vs per-chat admin:** `adminOnly()` (`getChatMember`) trusts admins of any group the bot is added to; bot-wide commands (`/broadcast`, `/announce`) MUST use `ownerOnly()` (`ADMIN_CHAT_IDS`). Also follow [[limits#Free Plan Limits#Quota & Serverless-first rules (mandatory)]].
 
 ## Edge guards and SSRF protection
 

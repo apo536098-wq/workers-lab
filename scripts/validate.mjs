@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workspaceErrors } from './check-workspaces.mjs';
 import { checkProject, tgcloudProjects } from './lib/tgcloud.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -173,6 +174,8 @@ if (existsSync(botsDir)) {
 
 // 2. Validate reservations/<ID>.json
 const resDir = join(root, 'reservations');
+// open tracks take one file per student: <ID>-<github>.json (the first holders keep <ID>.json)
+const openIds = new Set(loadJson(join(root, 'tasks', 'tasks.json')).tasks.filter((t) => t.open).map((t) => t.id));
 if (existsSync(resDir)) {
   const activeByAuthorTrack = new Map();
   for (const entry of readdirSync(resDir, { withFileTypes: true })) {
@@ -181,7 +184,7 @@ if (existsSync(resDir)) {
       errors.push(`reservations/${entry.name}: unexpected non-JSON file`);
       continue;
     }
-    const expectedId = entry.name.slice(0, -5);
+    const stem = entry.name.slice(0, -5);
     const resPath = join(resDir, entry.name);
     const rel = `reservations/${entry.name}`;
 
@@ -196,8 +199,9 @@ if (existsSync(resDir)) {
     reservationCount += 1;
     validateSchema(data, reservationSchema, rel, errors);
 
-    if (data.id && data.id !== expectedId) {
-      errors.push(`${rel}: id "${data.id}" must match filename "${expectedId}"`);
+    const names = openIds.has(data.id) ? [`${data.id}-${data.github}`, data.id] : [data.id];
+    if (data.id && !names.includes(stem)) {
+      errors.push(`${rel}: the file must be named reservations/${names[0]}.json`);
     }
     if (data.id === 'WRK-00') {
       errors.push(`${rel}: WRK-00 is reserved for the instructor example and cannot be claimed`);
@@ -217,7 +221,10 @@ if (existsSync(resDir)) {
   }
 }
 
-// 3. Telegram Serverless projects: only what the platform would accept
+// 3. Bot workspaces: nothing npm would fetch or run beyond the engine
+errors.push(...workspaceErrors(root));
+
+// 4. Telegram Serverless projects: only what the platform would accept
 for (const project of tgcloudProjects(root)) errors.push(...checkProject(root, project));
 
 if (errors.length > 0) {
