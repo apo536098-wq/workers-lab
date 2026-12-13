@@ -1,5 +1,5 @@
 import { db } from 'sdk';
-import { and, eq } from 'sdk/db';
+import { eq } from 'sdk/db';
 import { findings, scopes, users } from '../schema.js';
 import { createBot } from './engine/bot.js';
 import { escapeHtml } from './engine/format.js';
@@ -49,15 +49,16 @@ export const commands = {
       const domain = normalizeDomain(rawTarget);
       if (!domain) return reply('Invalid or non-public domain.');
       if (action === 'add') {
-        const existing = await db.select().from(scopes).where(and(eq(scopes.userId, userId), eq(scopes.domain, domain))).all();
-        if (!existing.length) await db.insert(scopes).values({ userId, domain, addedAt: now() }).run();
+        const existing = await db.select().from(scopes).where(eq(scopes.userId, userId)).all();
+        if (!existing.some((r) => r.domain === domain)) await db.insert(scopes).values({ userId, domain, addedAt: now() }).run();
         return reply(`Added to scope: <b>${escapeHtml(domain)}</b>`);
       }
       if (action === 'remove') {
-        await db.delete(scopes).where(and(eq(scopes.userId, userId), eq(scopes.domain, domain))).run();
+        const rows = await db.select().from(scopes).where(eq(scopes.userId, userId)).all();
+        for (const r of rows.filter((x) => x.domain === domain)) await db.delete(scopes).where(eq(scopes.id, r.id)).run();
         return reply(`Removed from scope: <b>${escapeHtml(domain)}</b>`);
       }
-      return reply('Usage: /scope <add|list|remove> [domain]');
+      return reply('Usage: /scope add|list|remove [domain]');
     },
   },
   dns: {
@@ -68,7 +69,7 @@ export const commands = {
       if (!domain) return reply('Invalid or non-public domain.');
       const rows = await db.select().from(scopes).where(eq(scopes.userId, userId)).all();
       const allowed = rows.map((r) => r.domain);
-      if (!allowed.length) return reply('Scope allow-list is empty (fail-closed). Use /scope add <domain> first.');
+      if (!allowed.length) return reply('Scope allow-list is empty (fail-closed). Use /scope add example.com first.');
       if (!inScope(domain, allowed)) return reply(`Out of scope: ${escapeHtml(domain)}`);
       const [txt, dmarc, caa] = await Promise.all([
         dohCheck(domain, 'TXT'),
@@ -87,7 +88,7 @@ export const commands = {
     description: 'Query OSV.dev for known package advisories',
     run: async ({ args, reply }) => {
       const [ecosystem = '', pkg = '', version = ''] = String(args ?? '').trim().split(/\s+/);
-      if (!ecosystem || !pkg || !version) return reply('Usage: /osv <ecosystem> <package> <version>');
+      if (!ecosystem || !pkg || !version) return reply('Usage: /osv npm express 4.17.1');
       const res = await fetch('https://api.osv.dev/v1/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
