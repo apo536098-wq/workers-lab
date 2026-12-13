@@ -1,5 +1,5 @@
 import { db } from 'sdk';
-import { and, eq } from 'sdk/db';
+import { eq } from 'sdk/db';
 import { domains, postureLogs, users } from '../schema.js';
 import { createBot } from './engine/bot.js';
 import { escapeHtml } from './engine/format.js';
@@ -30,15 +30,16 @@ export const commands = {
       const d = cleanDomain(raw);
       if (!d) return reply('Invalid or non-public domain.');
       if (action === 'add') {
-        const ex = await db.select().from(domains).where(and(eq(domains.userId, userId), eq(domains.domain, d))).all();
-        if (!ex.length) await db.insert(domains).values({ userId, domain: d, addedAt: now() }).run();
+        const ex = await db.select().from(domains).where(eq(domains.userId, userId)).all();
+        if (!ex.some((r) => r.domain === d)) await db.insert(domains).values({ userId, domain: d, addedAt: now() }).run();
         return reply(`Added: <b>${escapeHtml(d)}</b>`);
       }
       if (action === 'remove') {
-        await db.delete(domains).where(and(eq(domains.userId, userId), eq(domains.domain, d))).run();
+        const rows = await db.select().from(domains).where(eq(domains.userId, userId)).all();
+        for (const r of rows.filter((x) => x.domain === d)) await db.delete(domains).where(eq(domains.id, r.id)).run();
         return reply(`Removed: <b>${escapeHtml(d)}</b>`);
       }
-      return reply('Usage: /allow <add|list|remove> [domain]');
+      return reply('Usage: /allow add|list|remove [domain]');
     },
   },
   posture: {
