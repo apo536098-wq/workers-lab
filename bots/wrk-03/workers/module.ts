@@ -15,7 +15,7 @@ async function getAllowedDomains(db: D1Database, chatId: number): Promise<string
 
 async function runPostureCheck(env: Env, chatId: number, domain: string): Promise<string> {
   const allowed = await getAllowedDomains(env.DB, chatId);
-  if (!allowed.length) throw new UserError('Allow-list is empty. Add a domain first with /allow add <domain>.');
+  if (!allowed.length) throw new UserError('Allow-list is empty. Add a domain first with /allow add example.com.');
   if (!allowed.includes(domain)) throw new UserError(`Domain ${domain} is not in the allow-list.`);
 
   const kvKey = `dns:${chatId}:${domain}`;
@@ -81,7 +81,7 @@ export default defineModule({
         await c.env.DB.prepare('DELETE FROM posture_domains WHERE chat_id = ? AND domain = ?').bind(c.chatId, domain).run();
         return c.reply(`Removed: <b>${escapeHtml(domain)}</b>`);
       }
-      throw new UserError('Usage: /allow <add|list|remove> [domain]');
+      throw new UserError('Usage: /allow add|list|remove [domain]');
     }));
 
     r.onCommand('posture', guarded(adminOnly(), async (c, cmd) => {

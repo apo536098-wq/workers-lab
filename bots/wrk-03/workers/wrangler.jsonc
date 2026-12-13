@@ -13,24 +13,24 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "REPLACE_WITH_D1_NAME",
-      "database_id": "REPLACE_WITH_D1_ID",
+      "database_name": "wrk-03-db",
+      "database_id": "1add5f73-5780-4002-ac80-5db42598b79b",
       "migrations_dir": "migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "CACHE",
-      "id": "REPLACE_WITH_KV_ID"
+      "id": "459b6c76f299484c9730b57d14d10b99"
     }
   ],
   "triggers": {
     "crons": ["0 4 * * *"]
   },
   "vars": {
-    "PUBLIC_URL": "https://REPLACE_WITH_WORKER_URL",
-    "BOT_USERNAME": "REPLACE_WITH_BOT_USERNAME",
-    "ADMIN_CHAT_IDS": "",
+    "PUBLIC_URL": "https://workers-lab-wrk-03.kadirerkan-bgt207.workers.dev",
+    "BOT_USERNAME": "kadir_wrk03_worker_bot",
+    "ADMIN_CHAT_IDS": "7482068475",
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": ""
   }
