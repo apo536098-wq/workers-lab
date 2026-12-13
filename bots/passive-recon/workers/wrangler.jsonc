@@ -13,15 +13,15 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "passive-recon-db",
-      "database_id": "601dc734-c632-412f-8a5e-1ec9b6733327",
+      "database_name": "REPLACE_WITH_D1_NAME",
+      "database_id": "REPLACE_WITH_D1_ID",
       "migrations_dir": "migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "CACHE",
-      "id": "9fe606c0f867438186647067ccef1762"
+      "id": "REPLACE_WITH_KV_ID"
     }
   ],
   "triggers": {
