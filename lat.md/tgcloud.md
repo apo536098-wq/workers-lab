@@ -35,3 +35,7 @@ Tests run the real modules against in-memory fakes of `sdk` and `sdk/db`; they c
 `npx tgcloud login` stores the CLI access token in `.tgcloud/`, which is git-ignored.
 
 Telegram allows one webhook per bot, so this half needs a second bot, separate from the Workers one.
+
+## Serverless-first & quota rules
+
+Prefer `tgcloud` (`cache.incr`, `schema.js`, `db`, scheduled tasks) for static catalogs, non-secret metadata, and per-user rate limits instead of bridging to Cloudflare Workers or writing to Cloudflare KV. Never store secrets in `tgcloud`. See [[limits#Free Plan Limits#Quota & Serverless-first rules (mandatory)]] and [[limits#Free Plan Limits#Where code should run]].

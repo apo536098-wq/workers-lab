@@ -25,11 +25,15 @@ workers-lab is the BGT207 (Güvenlik Duvarı Çözümleri) final-project lab. Th
    config are placeholders (`REPLACE_WITH_…`), except in a student's own `bots/<slug>/` folder and in `lab/`,
    the lab's own infrastructure (`workers.qrofessor.com`, the hub bot, the workers-lab group). Tokens: never.
 4. **No student numbers** in any file. Students appear by name and GitHub username only.
-5. **A student PR touches only `bots/<slug>/` and `reservations/<ID>.json`** (`WRK-xx` BGT207, `WPT-xx` MYO062); `lab/` is instructor-owned. Engine fixes are separate PRs.
+5. **A student PR touches only `bots/<slug>/` and `reservations/<ID>.json`** (`WRK-xx` BGT207, `WPT-xx` MYO062; on the open tracks `WRK-30` and `WPT-20`, `<ID>-<github>.json`); `lab/` is instructor-owned. Engine fixes are separate PRs.
    `scripts/engine-guard.mjs` enforces this in CI.
 6. **Run the checks** before committing: `npm run check` at the root (validate, secret scan, typecheck, tests,
    dry-run builds of the engine and every changed bot).
 7. Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+8. **Protect Cloudflare quotas (Serverless-first).** Never write per-request counters or rate limits to
+   Cloudflare KV (1,000 writes/day limit); use D1 `counters` in Workers or `cache.incr()` + `schema.js` in
+   `tgcloud/`. Catch refused KV writes, keep refreshed snapshots in D1, do not poll on short intervals, and keep CPU
+   under 10 ms. Follow [`lat.md/limits.md`](lat.md/limits.md#quota--serverless-first-rules-mandatory).
 
 ## Standalone
 
