@@ -1,6 +1,7 @@
 import { db } from 'sdk';
 import { eq } from 'sdk/db';
 import { findings, scopes, users } from '../schema.js';
+import { requireAdmin } from './engine/admin.js';
 import { createBot } from './engine/bot.js';
 import { escapeHtml } from './engine/format.js';
 
@@ -40,6 +41,7 @@ export const commands = {
   scope: {
     description: 'Manage authorized scope allow-list',
     run: async ({ message, args, reply }) => {
+      await requireAdmin(message.from.id);
       const [action = 'list', rawTarget = ''] = String(args ?? '').trim().split(/\s+/);
       const userId = message.from.id;
       if (action === 'list') {
@@ -65,6 +67,7 @@ export const commands = {
     description: 'Run scope-gated passive DoH DNS posture check',
     run: async ({ message, args, reply }) => {
       const userId = message.from.id;
+      await requireAdmin(userId);
       const domain = normalizeDomain(args);
       if (!domain) return reply('Invalid or non-public domain.');
       const rows = await db.select().from(scopes).where(eq(scopes.userId, userId)).all();
@@ -86,7 +89,8 @@ export const commands = {
   },
   osv: {
     description: 'Query OSV.dev for known package advisories',
-    run: async ({ args, reply }) => {
+    run: async ({ message, args, reply }) => {
+      await requireAdmin(message.from.id);
       const [ecosystem = '', pkg = '', version = ''] = String(args ?? '').trim().split(/\s+/);
       if (!ecosystem || !pkg || !version) return reply('Usage: /osv npm express 4.17.1');
       const res = await fetch('https://api.osv.dev/v1/query', {

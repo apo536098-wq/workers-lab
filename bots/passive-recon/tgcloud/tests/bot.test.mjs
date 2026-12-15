@@ -8,8 +8,9 @@ const { default: getProfile } = await import('../tgcloud/endpoints/getProfile.js
 const { default: getScopeSummary } = await import('../tgcloud/endpoints/getScopeSummary.js');
 const { default: cleanup } = await import('../tgcloud/tasks/cleanup.js');
 const { default: passiveAudit } = await import('../tgcloud/tasks/passiveAudit.js');
+const { default: setup } = await import('../tgcloud/tasks/setup.js');
 
-beforeEach(reset);
+beforeEach(async () => { reset(); await setup({ adminIds: [7] }); });
 
 const msg = (text) => ({ text, from: { id: 7, first_name: '<Ada>' }, chat: { id: 7, type: 'private' } });
 
@@ -47,4 +48,9 @@ test('getScopeSummary, passiveAudit, and cleanup work as expected', async () => 
   await db.insert(users).values([{ userId: 1, seenAt: 0 }, { userId: 2, seenAt: Math.floor(Date.now() / 1000) }]).run();
   await cleanup();
   assert.equal(await db.$count(users), 2);
+});
+
+test('rejects non-admin on /scope, /dns, and /osv', async () => {
+  await bot.message({ text: '/scope list', from: { id: 99, first_name: 'Bob' }, chat: { id: 99, type: 'private' } });
+  assert.match(sent().at(-1).text, /Admins only/);
 });
