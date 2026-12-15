@@ -1,6 +1,7 @@
 import { db } from 'sdk';
 import { eq } from 'sdk/db';
 import { domains, postureLogs, users } from '../schema.js';
+import { requireAdmin } from './engine/admin.js';
 import { createBot } from './engine/bot.js';
 import { escapeHtml } from './engine/format.js';
 
@@ -21,6 +22,7 @@ export const commands = {
   allow: {
     description: 'Manage allow-listed domains',
     run: async ({ message, args, reply }) => {
+      await requireAdmin(message.from.id);
       const [action = 'list', raw = ''] = String(args ?? '').trim().split(/\s+/);
       const userId = message.from.id;
       if (action === 'list') {
@@ -46,6 +48,7 @@ export const commands = {
     description: 'Check DoH DNS and HTTP security headers for allow-listed domain',
     run: async ({ message, args, reply }) => {
       const userId = message.from.id;
+      await requireAdmin(userId);
       const d = cleanDomain(args);
       if (!d) return reply('Invalid or non-public domain.');
       const rows = await db.select().from(domains).where(eq(domains.userId, userId)).all();

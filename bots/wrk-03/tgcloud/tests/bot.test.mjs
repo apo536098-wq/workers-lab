@@ -6,14 +6,18 @@ const { bot } = await import('../tgcloud/lib/config.js');
 const { domains, postureLogs, users } = await import('../tgcloud/schema.js');
 const { default: getPostureSummary } = await import('../tgcloud/endpoints/getPostureSummary.js');
 const { default: scheduledPosture } = await import('../tgcloud/tasks/scheduledPosture.js');
+const { default: setup } = await import('../tgcloud/tasks/setup.js');
 
 beforeEach(reset);
 
 const msg = (text) => ({ text, from: { id: 7, first_name: '<Ada>' }, chat: { id: 7, type: 'private' } });
 
 test('/ping, /allow, /posture fail-closed, and /forget work cleanly', async () => {
+  await setup({ adminIds: [7] });
+  await bot.message({ text: '/allow list', from: { id: 99, first_name: 'Bob' }, chat: { id: 99, type: 'private' } });
+  assert.match(sent().at(-1).text, /Admins only/);
   await bot.message(msg('/ping'));
-  assert.equal(sent()[0].text, 'Alive: <b>&lt;Ada&gt;</b>');
+  assert.equal(sent().at(-1).text, 'Alive: <b>&lt;Ada&gt;</b>');
 
   await bot.message(msg('/posture example.com'));
   assert.match(sent().at(-1).text, /empty|not allow-listed/i);
