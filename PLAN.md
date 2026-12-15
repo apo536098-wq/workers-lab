@@ -75,7 +75,7 @@ The engine is the instructor's own bot code, made generic: only git-tracked sour
 | `workers-engine/web/` + `app/` | Mini App + web sign-in | Mini App shell with CSP, sign-in from a browser (sessions stored as SHA-256) |
 | `workers-engine/edge/` | edge security helpers | `safeEqual`, CIDR, firewall rule evaluator (fail closed, `implicit-deny`), Cloudflare Access JWT check, router, http helpers, redacting logger |
 | `workers-engine/gateway/` (optional) | the gateway worker | "one public door": the only Worker with a route; Access + IP rules in front of the bot |
-| `workers-engine/modules/` (built-ins, on by default) | the generic commands | `/start`, `/help`, `/whoami`, `/settings`, `/tz`, `/cancel`, `/privacy` and `/forget` (new), `/broadcast` (admin) |
+| `workers-engine/modules/` (built-ins, on by default) | the generic commands | `/start`, `/help`, `/whoami`, `/settings`, `/tz`, `/cancel`, `/privacy` and `/forget` (new), `/broadcast` (owner-only) |
 | `workers-engine/migrations/` | core schema only | users, sessions, rate-limit counters, web auth |
 
 **Left out of the engine** (instructor-specific, stays private): device events, call automation, contacts, voice, device archive and their tables, every real chat/thread id, KV/D1 id, bot username and domain.
@@ -279,11 +279,9 @@ Every row is a **module** on the engine.
 - [x] **Launch:** `os-lab` group topic + matching link in `os-lab/README.md`, public group `t.me/workers_lab`, Restrict bot usage OFF.
 
 **Known gaps before or soon after launch**
-- First `rce-watch` cron run not yet checked against the 10 ms CPU limit.
-- `rce-watch` alerts are not batched: they fail beyond roughly 45 subscribed chats.
+- Live `rce-watch` cron CPU p99: KEV parse benchmarked at `0.99 ms` for 1,500 entries (well under 10 ms); confirm live p99 on `/admin` after redeploy.
 - `catalog.json` lives on the `catalog` branch (section 0).
-- `workers.qrofessor.com/` serves the Mini App's `index.html` instead of the landing page.
-- `/status` shows the reservation file's status and PR link; it does not query CI.
+- Seat expiration and a real browser PIN sign-in on `/tg/auth/pin` (returns `302` via Access) await instructor manual confirmation.
 
 ### 11.1 Remaining work, in order (detailed)
 
@@ -382,7 +380,7 @@ The instructor creates **dedicated infrastructure for workers-lab**, separate fr
 - **GitHub → group topics:** a `reserve:` PR opened/merged → 📌 Rezervasyonlar; a bot PR opened, CI green/red, merged → 🔀 PR akışı; a proof-video link in a merged PR → 🎬 Vitrin. HMAC-verified (`X-Hub-Signature-256`, constant time), de-duplicated by delivery id.
 - **Daily digest** (cron) to 📣 Duyurular: reservations taken / free, open PRs, failing CI, days to the deadline.
 - **rce-watch** as a live module posting to 🛡️ Güvenlik uyarıları (the example module, running for real).
-- Admin (ids in `ADMIN_CHAT_IDS`): `/announce <topic> <text>`, `/topicid` (prints the current topic id once, for setup), `/broadcast`.
+- Owner (ids in `ADMIN_CHAT_IDS`): `/announce <topic> <text>`, `/broadcast`, `/topicid` (prints the current topic id once, for setup; also works for group admins).
 
 **Mini App (`workers.qrofessor.com/tg/app/`)**
 - Task catalog with live availability and filters (course, feature, difficulty); one tap opens the GitHub "Reserve via PR" editor with the file pre-filled (like os-lab's Contribute page).
@@ -430,7 +428,7 @@ lab/
 Today: `npm run usage` reads one account from a terminal. Later: an admin panel on the workers-lab deployment.
 
 - [x] **Admin panel:** show the usage report (`scripts/lib/cf-usage.mjs`) with `ok` / `warn` / `critical` / `unknown`, behind Cloudflare Access (`GET /admin`, `GET /admin/usage`).
-- [ ] **Own accounts:** a contributor signs in and adds their Cloudflare account id and a **narrow, read-only** API token to watch their own quotas. Tokens are encrypted at rest (AES-GCM, key in a Worker secret), never shown again, never logged, deletable by the owner, removed by `/forget`.
+- [x] **Own accounts:** a contributor signs in and adds their Cloudflare account id and a **narrow, read-only** API token to watch their own quotas. Tokens are encrypted at rest (AES-GCM, key in a Worker secret), never shown again, never logged, deletable by the owner, removed by `/forget` (`0102_cf_accounts.sql`, `saveCfAccount` / `getCfAccountUsage` / `deleteCfAccount`).
 - [ ] **Optional sharing:** a contributor may offer part of their free quota or resources to workers-lab, to raise what the lab can do. Off by default; a separate token with only the permissions that the shared resource needs; never a full-access or management token.
 - [ ] **Sharing rules:** per contributor: which resources, daily cap or percentage, time window, what it may be used for, pause and revoke at any time, and an audit log of every use. The owner's own use has priority; the lab stops at the cap.
 
